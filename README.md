@@ -1,210 +1,150 @@
-[![arXiv](https://img.shields.io/badge/arXiv-Preprint-b31b1b.svg)](https://arxiv.org/abs/2509.16625) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+# NetGraph-IDS
 
-# NetGraph-IDS: Self-Supervised Learning of Graph Representations for Network Intrusion Detection
-
-This repository provides the official code for our paper, accepted at NeurIPS 2025.
-
-## Overview
-
-GraphIDS is a self-supervised intrusion detection system that learns graph representations of normal network traffic patterns. The model combines:
-- **E-GraphSAGE**: An inductive GNN that embeds each flow with its local topological context
-- **Transformer Autoencoder with Attention Masking**: Reconstructs flow embeddings while learning global co-occurrence patterns
-
-Flows with high reconstruction errors are flagged as potential intrusions. By jointly training both components end-to-end, the model achieves state-of-the-art performance on NetFlow benchmarks (up to 99.98% PR-AUC and 99.61% macro F1-score).
+**NetGraph-IDS** is a self-supervised Graph Neural Network + Transformer Autoencoder intrusion detection system for NetFlow traffic, featuring an interactive **Streamlit** dashboard for threshold tuning, error analysis, and local IP graph inspection.
 
 <p align="center">
-  <img src="figures/full_pipeline.png" alt="Graph representation learning process">
+  <img src="figures/full_pipeline.png" alt="NetGraph-IDS pipeline architecture">
 </p>
 
-*Note: This implementation uses PyTorch Geometric (PyG) for improved maintainability and broader compatibility. For exact reproduction of the paper results and pretrained models, see the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl).*
+---
 
+## Key Features
 
-## Requirements
+- **Inductive Graph Flow Embeddings (`SAGELayer`)**: Encodes each NetFlow record with its local topological IP communication neighborhood using PyTorch Geometric.
+- **Temporal Sequence Reconstruction (`TransformerAutoencoder`)**: Learns normal traffic co-occurrence patterns across sliding flow windows (`SequentialDataset`) and flags high-reconstruction-error flows as potential intrusions.
+- **Interactive Visualization Dashboard (`app.py`)**:
+  - Live anomaly threshold slider with instant **Macro F1**, **PR-AUC**, **Precision**, **Recall**, and **Confusion Matrix** updates.
+  - Benign vs. Attack reconstruction error distribution and Precision-Recall curve.
+  - Flagged flows explorer (`All Flagged`, `True Positives`, `False Positives`, `False Negatives`) with **1-hop IP neighborhood** graph visualization.
+- **Split Protocols**: Supports `stratified`, `temporal`, and `temporal_shift_aware` (`pre_shift` / `post_shift`) evaluation splits.
+- **Cross-Platform**: Includes Windows-safe `DataLoader` worker handling (`num_workers=0` on Windows) alongside multi-worker loading on Linux.
 
-### Installation
+---
 
-This project uses [uv](https://docs.astral.sh/uv/) for project management.
+## Project Structure
 
-Sync the project dependencies:
+```text
+.
+├── app.py                  # Interactive Streamlit visualization dashboard
+├── main.py                 # CLI entry point for training and evaluation
+├── pyproject.toml          # Dependencies, Ruff, and Pytest configuration
+├── configs/                # Dataset YAML configurations
+│   ├── NF-UNSW-NB15-v2.yaml
+│   ├── NF-UNSW-NB15-v3.yaml
+│   ├── NF-CSE-CIC-IDS2018-v2.yaml
+│   └── NF-CSE-CIC-IDS2018-v3.yaml
+├── models/
+│   └── graphids.py         # SAGELayer, TransformerAutoencoder, GraphIDS
+├── utils/
+│   ├── dataloaders.py      # NetFlowDataset, SequentialDataset, collate_fn
+│   ├── parser.py           # CLI and YAML config parser
+│   ├── shift_segments.py   # Temporal shift-aware day split helpers
+│   └── trainers.py         # Training, validation, thresholding, and testing
+└── tests/                  # Synthetic-data pytest suite
+```
+
+---
+
+## Installation
+
+This project uses Python `>=3.11` (tested on Python `3.12`) and [uv](https://docs.astral.sh/uv/) for dependency management, configured for **PyTorch 2.8.0 + CUDA 12.8** and **PyTorch Geometric 2.7.0**.
+
+### Using `uv`
 
 ```bash
 uv sync
 ```
 
-This will create a virtual environment and install all dependencies specified in `pyproject.toml`.
+### Using `pip` (Windows / local `.venv`)
 
-**Note:** The project is configured for CUDA 12.8. If you need a different CUDA version, modify the `[tool.uv.index]` URL in `pyproject.toml`.
-
-### Datasets
-
-The datasets can be downloaded from this website: https://staff.itee.uq.edu.au/marius/NIDS_datasets/
-
-After downloading each dataset zip file, unzip it with the following command:
-
-```bash
-unzip -d <dataset_name> -j <filename>.zip
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+.\.venv\Scripts\python.exe -m pip install torch-geometric==2.7.0 pyg_lib -f https://data.pyg.org/whl/torch-2.8.0+cu128.html
+.\.venv\Scripts\python.exe -m pip install scikit-learn scipy pandas pytest wandb pyyaml streamlit plotly
 ```
 
-For example, for the NF-UNSW-NB15-v3 dataset:
-```bash
-unzip -d NF-UNSW-NB15-v3 -j f7546561558c07c5_NFV3DATA-A11964_A11964.zip
+*Note: To target a different CUDA version, update the `[tool.uv.index]` URL in `pyproject.toml`.*
+
+---
+
+## Datasets
+
+NetGraph-IDS expects NetFlow CSV files under `data/<dataset_name>/<dataset_name>.csv` for one of:
+- `NF-UNSW-NB15-v2`
+- `NF-UNSW-NB15-v3`
+- `NF-CSE-CIC-IDS2018-v2`
+- `NF-CSE-CIC-IDS2018-v3`
+
+You can download them from the [UQ NIDS Datasets](https://staff.itee.uq.edu.au/marius/NIDS_datasets/) page or via `kagglehub` (for example, `ndayisabae/nf-unsw-nb15-v3`):
+
+```python
+import kagglehub
+
+path = kagglehub.dataset_download("ndayisabae/nf-unsw-nb15-v3")
+print("Path to dataset files:", path)
 ```
 
-NOTE: The authors recently renamed the file for the NF-CSE-CIC-IDS2018-v2 and NF-CSE-CIC-IDS2018-v3 datasets as NF-CICIDS2018-v2 and NF-CICIDS2018-v3.\
-To keep a consistent naming convention with the literature, the code expects the dataset directory and the dataset CSV file to be named as one of the 4 considered datasets: `NF-UNSW-NB15-v2`, `NF-UNSW-NB15-v3`, `NF-CSE-CIC-IDS2018-v2`, `NF-CSE-CIC-IDS2018-v3`.
+Place the CSV at `data/NF-UNSW-NB15-v3/NF-UNSW-NB15-v3.csv`. Processed PyG graphs and the fitted `MinMaxScaler` are cached automatically under `data/pyg_graph_data/<dataset_name>/`.
 
-## Quick Start
+---
 
-Once you have installed the dependencies and downloaded a dataset, you can train GraphIDS with:
+## Usage
 
-```bash
-uv run main.py --data_dir data/ --config configs/NF-UNSW-NB15-v3.yaml
-```
+### 1. Train & Evaluate
 
-This will train the model on the NF-UNSW-NB15-v3 dataset and automatically evaluate it after training.
-
-## Training
-
-### Experiment Tracking
-
-We use Weights & Biases for experiment tracking. W&B is set to offline mode by default—no login is required, and all logs are stored locally. To enable online mode, pass the `--wandb` flag.
-
-### Running Training
-
-To train GraphIDS, run this command:
-
-```bash
-uv run main.py --data_dir <data_dir> --config configs/<dataset_name>.yaml
-```
-`<data_dir>` should point to the directory containing all the datasets. The code expects the directory structure found in the zip files (i.e., each CSV file should be located at `<data_dir>/<dataset_name>/<dataset_name>.csv`). For example, for the following directory structure:
-```
-data/
-└── NF-UNSW-NB15-v3
-    ├── FurtherInformation.txt
-    ├── NF-UNSW-NB15-v3.csv
-    ├── NetFlow_v3_Features.csv
-    ├── bag-info.txt
-    ├── bagit.txt
-    ├── manifest-sha1.txt
-    └── tagmanifest-sha1.txt
-configs/
-└── NF-UNSW-NB15-v3.yaml
-```
-You should run:
 ```bash
 uv run main.py --data_dir data/ --config configs/NF-UNSW-NB15-v3.yaml
 ```
 
-During preprocessing, GraphIDS caches the processed PyG graphs, fitted scaler,
-and seed metadata under `<data_dir>/pyg_graph_data/<dataset_name>/`. When using
-`--fraction`, the cache directory becomes
-`<data_dir>/pyg_graph_data/<dataset_name>_<fraction>/`.
+For **4 GB VRAM GPUs** (e.g., RTX 3050 Laptop), you can run a lighter pass with `--fraction`, `--batch_size`, and `--fanout`:
 
-To specify different training parameters, you can either modify the configuration file in the `configs/` directory, or provide all parameters using command-line arguments. The full list of possible arguments can be accessed by running the command:
-```bash
-uv run main.py --help
+```powershell
+.\.venv\Scripts\python.exe main.py --data_dir data/ --config configs/NF-UNSW-NB15-v3.yaml --fraction 0.1 --batch_size 2048 --fanout 4096
 ```
 
-### Split protocols
+Weights & Biases runs in **offline mode** by default (no login required). Pass `--wandb` to enable online syncing.
 
-By default, GraphIDS uses the `stratified` split protocol from the NeurIPS 2025 experiments.
-
-For timestamped v3 datasets, the code also supports `temporal`, which sorts flows by time before splitting and can be used as an out-of-time stress test. On `NF-CSE-CIC-IDS2018-v3`, this split can be affected by a change in benign traffic around 2018-02-28, which we observed with PSI computed on benign flows and did not find documented in the public dataset metadata or related papers. The date coincides with the Infiltration/Bot part of the original CSE-CIC-IDS2018 schedule, where different victim machines and OS families are used compared with many earlier days.
-
-To separate this effect from within-period detection performance, the code also provides `temporal_shift_aware`. Use `--distribution_segment pre_shift` or `post_shift` to evaluate before or after the observed change separately.
-
-## Evaluation
-
-By running the command above, the model would also be evaluated after training. However, to only evaluate the model from a saved checkpoint, run the following command:
+### 2. Evaluate a Saved Checkpoint
 
 ```bash
-uv run main.py --data_dir <data_dir> --config configs/<dataset_name>.yaml --checkpoint checkpoints/GraphIDS_<dataset_name>_<seed>.ckpt --test
+uv run main.py --data_dir data/ --config configs/NF-UNSW-NB15-v3.yaml --checkpoint checkpoints/GraphIDS_NF-UNSW-NB15-v3_24.ckpt --seed 24 --test
 ```
 
-## Development
+### 3. Launch the Visualization Dashboard
 
-If you plan to modify the code, we recommend installing the development dependencies:
+```bash
+uv run streamlit run app.py
+```
+
+Or on Windows with `.venv`:
+
+```powershell
+.\.venv\Scripts\streamlit.exe run app.py
+```
+
+---
+
+## Development & Testing
+
+Install development tools (`ruff`, `ty`, `pre-commit`):
 
 ```bash
 uv sync --extra dev
 ```
 
-This installs `ruff` for linting and formatting, `ty` for type checking, and
-`pre-commit` hooks.
-
-To set up the git hooks:
-
-```bash
-uv run pre-commit install
-```
-
-To run the linter and formatter manually:
+Run linting, type checking, and the synthetic-data test suite:
 
 ```bash
 uv run ruff check .
-uv run ruff format .
 uv run ty check .
-```
-
-### Testing
-
-Run the suite with:
-
-```bash
 uv run pytest
 ```
 
-Pytest is configured in `pyproject.toml`. The suite uses synthetic data and is
-intended to validate the preprocessing, training, and evaluation pipeline
-without requiring the full datasets.
+---
 
-## Results
+## License & Acknowledgments
 
-Our model achieves the following performance on the following datasets:
+Licensed under the [Apache License 2.0](./LICENSE).
 
-### [NF-UNSW-NB15-v3](https://rdm.uq.edu.au/files/abd2f5d8-e268-4ff0-84fb-f2f7b3ca3e8f)
-
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      99.61%      |      99.98%    |
-
-### [NF-CSE-CIC-IDS2018-v3](https://rdm.uq.edu.au/files/4ac221b1-6bd6-42b1-bdf7-03f4fc7efb22)
-
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      94.47%      |      88.19%    |
-
-### [NF-UNSW-NB15-v2](https://rdm.uq.edu.au/files/8c6e2a00-ef9c-11ed-827d-e762de186848)
-
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      92.64%      |      81.16%    |
-
-### [NF-CSE-CIC-IDS2018-v2](https://rdm.uq.edu.au/files/ce5161d0-ef9c-11ed-827d-e762de186848)
-
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      94.31%      |      92.01%    |
-
-The results are averaged over multiple seeds.
-
-## Citation
-
-If you find this work useful in your research, please consider citing our paper:
-
-```bibtex
-@inproceedings{guerra2025selfsupervised,
-  author = {Guerra, Lorenzo and Chapuis, Thomas and Duc, Guillaume and Mozharovskyi, Pavlo and Nguyen, Van-Tam},
-  booktitle = {Advances in Neural Information Processing Systems},
-  pages = {109471--109501},
-  publisher = {Curran Associates, Inc.},
-  title = {Self-Supervised Learning of Graph Representations for Network Intrusion Detection},
-  url = {https://proceedings.neurips.cc/paper_files/paper/2025/file/9ddb13ae9150f99298065d889f951014-Paper-Conference.pdf},
-  volume = {38},
-  year = {2025}
-}
-```
-
-## License
-
-All original components of this repository are licensed under the [Apache License 2.0](./LICENSE). Third-party components are used in compliance with their respective licenses.
+Based on the NeurIPS 2025 paper *"Self-Supervised Learning of Graph Representations for Network Intrusion Detection"* (Guerra et al., 2025). See [CITATION.cff](./CITATION.cff) for citation details.
